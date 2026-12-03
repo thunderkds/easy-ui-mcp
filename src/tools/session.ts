@@ -909,6 +909,9 @@ async function closeIdleSession(id: string): Promise<void> {
     detail: `Closed after ${formatIdle(session.idleMs)} idle`,
   });
   const closing = closeBrowser(session);
+  // A recorded session's clip is only finished (and `videoPath` set) once the context has closed, so
+  // only it waits; any other session reports while the browser is still closing, as before.
+  if (session.video) await closing;
   try {
     await session.onIdle?.(toRecord(session));
   } catch (err) {
@@ -934,6 +937,7 @@ async function saveVideo(session: Session): Promise<void> {
     const written = await session.video.path();
     if (written !== clip) await rename(written, clip);
     if ((await stat(clip)).size > 0) session.videoPath = clip;
+    else await rm(clip, { force: true });
     for (const name of await readdir(path.dirname(clip))) {
       if (path.join(path.dirname(clip), name) !== clip) await rm(path.join(path.dirname(clip), name), { force: true });
     }

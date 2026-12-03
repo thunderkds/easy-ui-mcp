@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, readdir, stat, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, stat, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
@@ -15,6 +15,13 @@ const hasBrowser = await chromium.launch().then((b) => b.close().then(() => true
 const noBrowser = !hasBrowser && "Chromium not launchable here (run in the container)";
 const noRecorder = (!hasFfmpeg && "ffmpeg not installed") || noBrowser;
 const PAGE = "data:text/html,<body style='background:%23123'><h1 id=h>hello</h1><script>setTimeout(()=>h.textContent='changed',700)</script></body>";
+
+/** Width and duration of a video file, read with ffprobe. */
+function probe(file: string): { width: number; duration: number } {
+  const out = spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=width:format=duration", "-of", "json", file]);
+  const json = JSON.parse(out.stdout.toString());
+  return { width: Number(json.streams?.[0]?.width), duration: Number(json.format?.duration) };
+}
 
 async function record(reportsDir: string, viewport: { width: number; height: number }, wait: number) {
   const rec = await startSession("t047", 60_000, undefined, { reportsDir, record: true, settings: { viewport } });
@@ -44,6 +51,18 @@ test("record off leaves no video and no videoPath", { skip: noBrowser }, async (
   await rm(dir, { recursive: true });
 });
 
+test("a recorded session closed by the idle timer reports its video path", { skip: noBrowser }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "t047-idle-"));
+  let idle: Awaited<ReturnType<typeof startSession>> | undefined;
+  const rec = await startSession("t047", 1500, (r) => void (idle = r), { reportsDir: dir, record: true, settings: { viewport: { width: 400, height: 300 } } });
+  await getSessionPage(rec.id)!.goto(PAGE);
+  for (let i = 0; i < 100 && !idle; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(idle?.status, "timed_out");
+  assert.equal(idle?.videoPath, clipPathForSession(dir, rec.id));
+  assert.ok((await stat(idle!.videoPath!)).size > 0);
+  await rm(dir, { recursive: true });
+});
+
 test("a failed start with record: true leaves no empty videos folder", { skip: noBrowser }, async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "t047-fail-"));
   await assert.rejects(
@@ -66,10 +85,31 @@ test("two clips of different length and size make one valid GIF no wider than wi
   if (!r.ok) return;
   const head = (await readFile(r.path)).subarray(0, 6).toString("ascii");
   assert.match(head, /^GIF8[79]a$/);
-  const probe = spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width", "-of", "csv=p=0", r.path]);
-  const width = Number(probe.stdout.toString().trim());
-  assert.ok(width > 0 && width <= 500, `width ${width}`);
+  const gif = probe(r.path);
+  // Two panels of floor(500 / 2 / 2) * 2 = 250 px each: two panels wide, and never over `width`.
+  assert.equal(gif.width, 500, "two panels side by side, within width");
+  // As long as the longer clip: the shorter one is held, not cut.
+  const longest = Math.max(probe(clipPathForSession(dir, a)).duration, probe(clipPathForSession(dir, b)).duration);
+  assert.ok(Math.abs(gif.duration - Math.ceil(longest)) <= 0.5, `gif ${gif.duration}s vs longest clip ${longest}s`);
   assert.equal(r.bytes, (await stat(r.path)).size);
+
+  // maxSeconds caps the output length.
+  const capped = await compareGif({ before: a, after: b, maxSeconds: 1, width: 500 }, dir);
+  assert.ok(capped.ok, capped.ok ? "" : capped.error);
+  if (capped.ok) assert.ok(probe(capped.path).duration <= 1.5, "capped at maxSeconds");
+  await rm(dir, { recursive: true });
+});
+
+test("a file that is not a video is a clear error, not an ffmpeg dump", { skip: !hasFfmpeg && "ffmpeg not installed" }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "t047-bad-"));
+  await mkdir(path.join(dir, "videos"), { recursive: true });
+  await writeFile(path.join(dir, "videos", "junk.webm"), "this is plain text, not a video");
+  const r = await compareGif({ before: "videos/junk.webm", after: "videos/junk.webm", maxSeconds: 15, width: 800 }, dir);
+  assert.equal(r.ok, false);
+  if (!r.ok) {
+    assert.match(r.error, /not a readable video/);
+    assert.ok(!r.error.includes("\n") && !/installed/.test(r.error));
+  }
   await rm(dir, { recursive: true });
 });
 

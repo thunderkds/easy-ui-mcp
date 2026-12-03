@@ -45,6 +45,19 @@ test("refuses a path outside the reports folder, with a one-line error", async (
   await rm(root, { recursive: true });
 });
 
+test("only .webm recordings are accepted, and a file named ..x.webm is a normal name", async () => {
+  const { root } = await reportsWithClip();
+  const dl = path.join(root, "downloads");
+  await mkdir(dl, { recursive: true });
+  await writeFile(path.join(dl, "playlist.m3u8"), "#EXTM3U");
+  const refused = await resolveClip(path.join(dl, "playlist.m3u8"), root);
+  assert.equal(refused.ok, false);
+  if (!refused.ok) assert.match(refused.error, /not a \.webm recording/);
+  await writeFile(path.join(root, "..x.webm"), "not empty");
+  assert.equal((await resolveClip("..x.webm", root)).ok, true);
+  await rm(root, { recursive: true });
+});
+
 test("refuses a symlink inside the reports folder that points outside it", async () => {
   const { root } = await reportsWithClip();
   const link = path.join(root, "videos", "sneaky.webm");

@@ -6,7 +6,6 @@
 // the mcp-session-id header), with /health remaining independently responsive. No
 // workaround needed. See memory/decisions.md for the full spike record.
 
-import { compareGif } from "./video/compare.js";
 import express from "express";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -90,6 +89,7 @@ import {
 import { ConnectionSessions } from "./tools/connection-sessions.js";
 import { writeReports } from "./reports/index.js";
 import { handleRunTest } from "./api/run-test.js";
+import { compareGif } from "./video/compare.js";
 
 const PORT = 8765;
 

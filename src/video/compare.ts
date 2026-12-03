@@ -1,6 +1,7 @@
 // T047: before/after GIF from two recorded session videos (ui_compare_gif).
 // Inputs are a session id or a path inside the reports folder; ffmpeg runs without a shell.
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtemp, mkdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +9,9 @@ import path from "node:path";
 export const MAX_GIF_BYTES = 10 * 1024 * 1024;
 export const GIF_FPS = 10;
 const FFMPEG_TIMEOUT_MS = 120_000;
+/** ffmpeg runs at once; each call is two passes of up to FFMPEG_TIMEOUT_MS. */
+const MAX_CONCURRENT = 2;
+let running = 0;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Where a recorded session's video is kept: `<reports>/videos/<id>/<id>.webm`. */
@@ -29,7 +33,7 @@ export async function resolveClip(input: string, reportsDir: string): Promise<Re
   // Lexical check first, so a path outside the folder never reveals whether it exists.
   const outside = { ok: false as const, error: `${input} is outside the reports folder: pass a session id or a path under it` };
   const lexical = path.relative(path.resolve(reportsDir), candidate);
-  if (lexical.startsWith("..") || path.isAbsolute(lexical)) return outside;
+  if (lexical === ".." || lexical.startsWith(".." + path.sep) || path.isAbsolute(lexical)) return outside;
   let real: string;
   try {
     real = await realpath(candidate);
@@ -40,6 +44,7 @@ export async function resolveClip(input: string, reportsDir: string): Promise<Re
   }
   // Checked after realpath, so a symlink inside the folder cannot point out of it.
   if (real !== root && !real.startsWith(root + path.sep)) return outside;
+  if (path.extname(real).toLowerCase() !== ".webm") return { ok: false, error: `${input} is not a .webm recording` };
   const info = await stat(real);
   if (!info.isFile()) return { ok: false, error: `${input} is not a file` };
   if (info.size === 0) return { ok: false, error: `${input} is empty (the recording did not finish)` };
@@ -115,8 +120,12 @@ function lastLine(stderr: string): string {
   return (lines[lines.length - 1] ?? "no output").slice(0, 200);
 }
 
-async function durationOf(file: string): Promise<number | undefined> {
-  const r = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]);
+/** Seconds, "missing" when ffprobe is not installed, or undefined when the file is not a readable video. */
+async function durationOf(file: string): Promise<number | "missing" | undefined> {
+  // `-f webm` fixes the demuxer: a file under reports/ that is not a recording (a page-chosen download)
+  // is never parsed as a playlist or other format that can pull in more files.
+  const r = await run("ffprobe", ["-v", "error", "-f", "webm", "-show_entries", "format=duration", "-of", "csv=p=0", file]);
+  if (r.missing) return "missing";
   const seconds = Number.parseFloat(r.stdout.trim());
   return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
 }
@@ -135,20 +144,31 @@ export type CompareResult =
 
 /** Writes `<reports>/compare/compare-<time>.gif`. A failed run leaves no GIF behind. */
 export async function compareGif(opts: CompareOptions, reportsDir: string): Promise<CompareResult> {
+  if (running >= MAX_CONCURRENT) return { ok: false, error: `${MAX_CONCURRENT} GIFs are already being made: try again in a moment` };
+  running++;
+  try {
+    return await makeGif(opts, reportsDir);
+  } finally {
+    running--;
+  }
+}
+
+async function makeGif(opts: CompareOptions, reportsDir: string): Promise<CompareResult> {
   const before = await resolveClip(opts.before, reportsDir);
   if (!before.ok) return { ok: false, error: `before: ${before.error}` };
   const after = await resolveClip(opts.after, reportsDir);
   if (!after.ok) return { ok: false, error: `after: ${after.error}` };
 
   const [dA, dB] = await Promise.all([durationOf(before.path), durationOf(after.path)]);
+  if (dA === "missing" || dB === "missing") return { ok: false, error: "ffmpeg is not installed" };
   if (dA === undefined || dB === undefined) {
-    return { ok: false, error: `Could not read the video length of ${dA === undefined ? "before" : "after"}: is ffmpeg installed?` };
+    return { ok: false, error: `${dA === undefined ? "before" : "after"} is not a readable video (the recording may be damaged)` };
   }
   const seconds = Math.max(1, Math.ceil(Math.min(Math.max(dA, dB), opts.maxSeconds)));
 
   const work = await mkdtemp(path.join(os.tmpdir(), "ui-compare-"));
   const outDir = path.join(reportsDir, "compare");
-  const out = path.join(outDir, `compare-${new Date().toISOString().replace(/[:.]/g, "-")}.gif`);
+  const out = path.join(outDir, `compare-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(3).toString("hex")}.gif`);
   try {
     const labels: [string, string] = [path.join(work, "before.txt"), path.join(work, "after.txt")];
     const text = opts.label?.trim();
@@ -156,7 +176,8 @@ export async function compareGif(opts: CompareOptions, reportsDir: string): Prom
     await writeFile(labels[1], text ? `${text} (after)` : "after");
     const graph = buildGraph({ width: opts.width, seconds, labelFiles: labels });
     const palette = path.join(work, "palette.png");
-    const inputs = ["-i", before.path, "-i", after.path];
+    // -t bounds the decoding work, not just the output; -f webm as in durationOf.
+    const inputs = ["-f", "webm", "-t", String(seconds), "-i", before.path, "-f", "webm", "-t", String(seconds), "-i", after.path];
 
     const pass1 = await run("ffmpeg", ["-y", "-v", "error", ...inputs, "-filter_complex", `${graph};[v]palettegen[p]`, "-map", "[p]", palette]);
     if (pass1.missing) return { ok: false, error: "ffmpeg is not installed" };
