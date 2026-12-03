@@ -232,7 +232,7 @@ export async function startSession(
   } catch (err) {
     // e.g. an invalid locale or timezone id: do not leak the browser process.
     await browser.close().catch(() => undefined);
-    await rm(videoDir, { recursive: true, force: true });
+    await rm(videoDir, { recursive: true, force: true }).catch(() => undefined);
     throw err;
   }
 

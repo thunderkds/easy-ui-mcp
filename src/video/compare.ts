@@ -21,9 +21,18 @@ export function clipPathForSession(reportsDir: string, id: string): string {
 
 export type Resolved = { ok: true; path: string } | { ok: false; error: string };
 
-/** A session id or a path inside the reports folder -> a real, non-empty file. */
+/** The only files `ui_compare_gif` reads: what `saveVideo` writes, `videos/<id>/<id>.webm`. A page-chosen
+ * download under `reports/downloads/` is never one of them. */
+const RECORDING = new RegExp(`^videos/(${UUID.source.slice(1, -1)})/\\1\\.webm$`, "i");
+
+/** Caller text echoed in an error: printable ASCII only and short, so an error stays one line. */
+const shown = (text: string): string => text.replace(/[^\x20-\x7e]/g, "?").slice(0, 120);
+
+/** A session id or the path of a recording inside the reports folder -> a real, non-empty file. */
 export async function resolveClip(input: string, reportsDir: string): Promise<Resolved> {
-  const candidate = UUID.test(input) ? clipPathForSession(reportsDir, input) : path.resolve(reportsDir, input);
+  const isId = UUID.test(input);
+  const name = shown(input);
+  const candidate = isId ? clipPathForSession(reportsDir, input.toLowerCase()) : path.resolve(reportsDir, input);
   let root: string;
   try {
     root = await realpath(reportsDir);
@@ -31,23 +40,25 @@ export async function resolveClip(input: string, reportsDir: string): Promise<Re
     return { ok: false, error: "The reports folder does not exist yet: record a session first" };
   }
   // Lexical check first, so a path outside the folder never reveals whether it exists.
-  const outside = { ok: false as const, error: `${input} is outside the reports folder: pass a session id or a path under it` };
+  const outside = { ok: false as const, error: `${name} is outside the reports folder: pass a session id or a path under it` };
   const lexical = path.relative(path.resolve(reportsDir), candidate);
   if (lexical === ".." || lexical.startsWith(".." + path.sep) || path.isAbsolute(lexical)) return outside;
   let real: string;
   try {
     real = await realpath(candidate);
   } catch {
-    return UUID.test(input)
-      ? { ok: false, error: `no recording for session ${input}: start it with record: true` }
-      : { ok: false, error: `Video not found: ${input}` };
+    return isId
+      ? { ok: false, error: `no recording for session ${name.toLowerCase()}: start it with record: true` }
+      : { ok: false, error: `Video not found: ${name}` };
   }
   // Checked after realpath, so a symlink inside the folder cannot point out of it.
   if (real !== root && !real.startsWith(root + path.sep)) return outside;
-  if (path.extname(real).toLowerCase() !== ".webm") return { ok: false, error: `${input} is not a .webm recording` };
+  if (!RECORDING.test(path.relative(root, real).split(path.sep).join("/"))) {
+    return { ok: false, error: `${name} is not a session recording: pass a session id, or a path like videos/<id>/<id>.webm` };
+  }
   const info = await stat(real);
-  if (!info.isFile()) return { ok: false, error: `${input} is not a file` };
-  if (info.size === 0) return { ok: false, error: `${input} is empty (the recording did not finish)` };
+  if (!info.isFile()) return { ok: false, error: `${name} is not a file` };
+  if (info.size === 0) return { ok: false, error: `${name} is empty (the recording did not finish)` };
   return { ok: true, path: real };
 }
 

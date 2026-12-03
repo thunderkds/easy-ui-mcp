@@ -45,16 +45,34 @@ test("refuses a path outside the reports folder, with a one-line error", async (
   await rm(root, { recursive: true });
 });
 
-test("only .webm recordings are accepted, and a file named ..x.webm is a normal name", async () => {
+test("only a session recording is accepted: a page-chosen download or any other .webm is not", async () => {
   const { root } = await reportsWithClip();
-  const dl = path.join(root, "downloads");
-  await mkdir(dl, { recursive: true });
-  await writeFile(path.join(dl, "playlist.m3u8"), "#EXTM3U");
-  const refused = await resolveClip(path.join(dl, "playlist.m3u8"), root);
-  assert.equal(refused.ok, false);
-  if (!refused.ok) assert.match(refused.error, /not a \.webm recording/);
-  await writeFile(path.join(root, "..x.webm"), "not empty");
-  assert.equal((await resolveClip("..x.webm", root)).ok, true);
+  const other = "99999999-2222-4333-8444-555555555555";
+  await mkdir(path.join(root, "downloads", ID), { recursive: true });
+  await mkdir(path.join(root, "videos", other), { recursive: true });
+  const notRecordings = [
+    ["downloads", ID, "evil.webm"], // a download a page chose
+    ["downloads", ID, "playlist.m3u8"],
+    ["videos", other, "other-name.webm"], // not <id>/<id>.webm
+    ["videos", ID, other + ".webm"], // the id twice must match
+    ["..x.webm"],
+  ];
+  for (const parts of notRecordings) {
+    await mkdir(path.dirname(path.join(root, ...parts)), { recursive: true });
+    await writeFile(path.join(root, ...parts), "not empty");
+    const r = await resolveClip(parts.join("/"), root);
+    assert.equal(r.ok, false, parts.join("/"));
+    if (!r.ok) assert.match(r.error, /not a session recording/);
+  }
+  await rm(root, { recursive: true });
+});
+
+test("an uppercase session id finds the recording; an error never echoes a newline", async () => {
+  const { root, clip } = await reportsWithClip();
+  assert.deepEqual(await resolveClip(ID.toUpperCase(), root), { ok: true, path: clip });
+  const r = await resolveClip("line one\nline two\r\u0000", root);
+  assert.equal(r.ok, false);
+  if (!r.ok) assert.ok(!/[\r\n\u0000]/.test(r.error), JSON.stringify(r.error));
   await rm(root, { recursive: true });
 });
 
@@ -69,7 +87,9 @@ test("refuses a symlink inside the reports folder that points outside it", async
 
 test("missing, empty, unknown-session and unrecorded inputs give a clear error", async () => {
   const { root } = await reportsWithClip();
-  const empty = path.join(root, "videos", "empty.webm");
+  const emptyId = "88888888-2222-4333-8444-555555555555";
+  await mkdir(path.join(root, "videos", emptyId), { recursive: true });
+  const empty = clipPathForSession(root, emptyId);
   await writeFile(empty, "");
   const cases: Array<[string, RegExp]> = [
     [path.join(root, "videos", "nope.webm"), /not found/],

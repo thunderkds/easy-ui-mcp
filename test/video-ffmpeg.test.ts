@@ -75,7 +75,7 @@ test("a recorded session with extra tabs keeps only the first tab's clip", { ski
   await rm(dir, { recursive: true });
 });
 
-test("a failed start with record: true leaves no empty videos folder", { skip: noBrowser }, async () => {
+test("a start that fails on a bad locale with record: true leaves no videos folder and reports the locale", { skip: noBrowser }, async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "t047-fail-"));
   await assert.rejects(
     startSession("t047", 60_000, undefined, { reportsDir: dir, record: true, settings: { locale: "not a locale!!" } }),
@@ -118,9 +118,10 @@ test("two clips of different length and size make one valid GIF no wider than wi
 
 test("a file that is not a video is a clear error, not an ffmpeg dump", { skip: !hasFfmpeg && "ffmpeg not installed" }, async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "t047-bad-"));
-  await mkdir(path.join(dir, "videos"), { recursive: true });
-  await writeFile(path.join(dir, "videos", "junk.webm"), "this is plain text, not a video");
-  const r = await compareGif({ before: "videos/junk.webm", after: "videos/junk.webm", maxSeconds: 15, width: 800 }, dir);
+  const junkId = "77777777-2222-4333-8444-555555555555";
+  await mkdir(path.join(dir, "videos", junkId), { recursive: true });
+  await writeFile(clipPathForSession(dir, junkId), "this is plain text, not a video");
+  const r = await compareGif({ before: junkId, after: junkId, maxSeconds: 15, width: 800 }, dir);
   assert.equal(r.ok, false);
   if (!r.ok) {
     assert.match(r.error, /not a readable video/);
