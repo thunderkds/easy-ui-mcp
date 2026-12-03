@@ -67,6 +67,27 @@ test("only a session recording is accepted: a page-chosen download or any other 
   await rm(root, { recursive: true });
 });
 
+test("a recording-shaped symlink to a download is refused, and so is a directory named like a recording", async () => {
+  const { root } = await reportsWithClip();
+  const other = "99999999-2222-4333-8444-555555555555";
+  // The shape check must run on the real path: the link looks like videos/<id>/<id>.webm, its target is a download.
+  await mkdir(path.join(root, "downloads", other), { recursive: true });
+  await writeFile(path.join(root, "downloads", other, "evil.webm"), "not empty");
+  await mkdir(path.join(root, "videos", other), { recursive: true });
+  await symlink(path.join(root, "downloads", other, "evil.webm"), clipPathForSession(root, other));
+  for (const input of [other, `videos/${other}/${other}.webm`]) {
+    const r = await resolveClip(input, root);
+    assert.equal(r.ok, false, input);
+    if (!r.ok) assert.match(r.error, /not a session recording/);
+  }
+  const dirId = "77777777-2222-4333-8444-555555555555";
+  await mkdir(clipPathForSession(root, dirId), { recursive: true });
+  const d = await resolveClip(dirId, root);
+  assert.equal(d.ok, false);
+  if (!d.ok) assert.match(d.error, /not a file/);
+  await rm(root, { recursive: true });
+});
+
 test("an uppercase session id finds the recording; an error never echoes a newline", async () => {
   const { root, clip } = await reportsWithClip();
   assert.deepEqual(await resolveClip(ID.toUpperCase(), root), { ok: true, path: clip });
