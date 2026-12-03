@@ -236,6 +236,8 @@ export async function startSession(
     throw err;
   }
 
+  const video = options.record ? page.video() : null;
+
   const session: Session = {
     id,
     target,
@@ -244,7 +246,7 @@ export async function startSession(
     actions: [],
     issues: [],
     ...(settings && Object.keys(settings).length > 0 && { settings: { ...settings } }),
-    ...(options.record && page.video() && { video: page.video()! }),
+    ...(video && { video }),
     browser,
     context,
     page,

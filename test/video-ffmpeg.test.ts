@@ -63,6 +63,18 @@ test("a recorded session closed by the idle timer reports its video path", { ski
   await rm(dir, { recursive: true });
 });
 
+test("a recorded session with extra tabs keeps only the first tab's clip", { skip: noBrowser }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "t047-tabs-"));
+  const id = await record(dir, { width: 400, height: 300 }, 800);
+  const popup = await getSessionPage(id)!.context().newPage();
+  await popup.goto(PAGE);
+  await popup.waitForTimeout(800);
+  const ended = await endSession(id);
+  assert.equal(ended?.videoPath, clipPathForSession(dir, id));
+  assert.deepEqual(await readdir(path.join(dir, "videos", id)), [`${id}.webm`], "the other tab's clip is not kept");
+  await rm(dir, { recursive: true });
+});
+
 test("a failed start with record: true leaves no empty videos folder", { skip: noBrowser }, async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "t047-fail-"));
   await assert.rejects(
@@ -92,6 +104,10 @@ test("two clips of different length and size make one valid GIF no wider than wi
   const longest = Math.max(probe(clipPathForSession(dir, a)).duration, probe(clipPathForSession(dir, b)).duration);
   assert.ok(Math.abs(gif.duration - Math.ceil(longest)) <= 0.5, `gif ${gif.duration}s vs longest clip ${longest}s`);
   assert.equal(r.bytes, (await stat(r.path)).size);
+
+  // The same clip as both sides is a valid comparison, not an error.
+  const same = await compareGif({ before: a, after: a, maxSeconds: 15, width: 400 }, dir);
+  assert.ok(same.ok, same.ok ? "" : same.error);
 
   // maxSeconds caps the output length.
   const capped = await compareGif({ before: a, after: b, maxSeconds: 1, width: 500 }, dir);

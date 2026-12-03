@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { resolveClip, buildGraph, clipPathForSession, sizeWarning, MAX_GIF_BYTES } from "../src/video/compare.js";
+import { compareGif, resolveClip, buildGraph, clipPathForSession, sizeWarning, MAX_GIF_BYTES } from "../src/video/compare.js";
 
 const ID = "11111111-2222-4333-8444-555555555555";
 
@@ -107,6 +107,19 @@ test("the shorter clip is padded with its last frame", () => {
   const graph = buildGraph({ width: 800, seconds: 6, labelFiles: ["/tmp/a.txt", "/tmp/b.txt"] });
   assert.match(graph, /tpad=stop_mode=clone/);
   assert.match(graph, /trim=duration=6/);
+});
+
+test("with no ffmpeg on the PATH the error says so, in one line", async () => {
+  const { root } = await reportsWithClip();
+  const saved = process.env.PATH;
+  process.env.PATH = "";
+  try {
+    const r = await compareGif({ before: ID, after: ID, maxSeconds: 15, width: 800 }, root);
+    assert.deepEqual(r, { ok: false, error: "ffmpeg is not installed" });
+  } finally {
+    process.env.PATH = saved;
+    await rm(root, { recursive: true });
+  }
 });
 
 test("a GIF over 10 MB gets a warning, one under does not", () => {

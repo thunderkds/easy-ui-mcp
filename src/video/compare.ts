@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 
 export const MAX_GIF_BYTES = 10 * 1024 * 1024;
-export const GIF_FPS = 10;
+const GIF_FPS = 10;
 const FFMPEG_TIMEOUT_MS = 120_000;
 /** ffmpeg runs at once; each call is two passes of up to FFMPEG_TIMEOUT_MS. */
 const MAX_CONCURRENT = 2;
