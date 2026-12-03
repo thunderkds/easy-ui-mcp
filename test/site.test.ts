@@ -447,7 +447,7 @@ test('T036: hero has the mono tagline, big title, primary + secondary button and
   assert.match(hero, /class="btn btn--secondary"/, 'secondary bordered button');
   const tiles = hero.match(/<ul class="strip[^"]*"[^>]*>([\s\S]*?)<\/ul>/)?.[1] ?? '';
   assert.equal([...tiles.matchAll(/<li>/g)].length, 3, 'three feature tiles');
-  assert.ok(hero.includes('26 tools'), 'hero says "26 tools"');
+  assert.ok(hero.includes('27 tools'), 'hero says "27 tools"');
 });
 
 test('T036: sidebar uses the family groups and marks the section being read', () => {

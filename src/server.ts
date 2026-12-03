@@ -6,6 +6,7 @@
 // the mcp-session-id header), with /health remaining independently responsive. No
 // workaround needed. See memory/decisions.md for the full spike record.
 
+import { compareGif } from "./video/compare.js";
 import express from "express";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -409,9 +410,10 @@ export function buildMcpServer(): McpServer {
         colorScheme: z.enum(["light", "dark"]).optional(),
         locale: z.string().optional().describe('e.g. "fr-FR"'),
         timezoneId: z.string().optional().describe('IANA, e.g. "Asia/Tokyo"'),
+        record: z.boolean().optional().describe("Record a video; ui_end_session returns its path"),
       },
     },
-    async ({ target, viewport, device, colorScheme, locale, timezoneId }) => {
+    async ({ target, viewport, device, colorScheme, locale, timezoneId, record: recordVideo }) => {
       const refusal = owned.tryReserve();
       if (refusal) return { isError: true, content: [{ type: "text", text: refusal }] };
       const settings = {
@@ -423,7 +425,7 @@ export function buildMcpServer(): McpServer {
       };
       let record: SessionRecord;
       try {
-        record = await startSession(target, DEFAULT_TIMEOUT_MS, onIdle, { holdDialogs: true, settings });
+        record = await startSession(target, DEFAULT_TIMEOUT_MS, onIdle, { holdDialogs: true, settings, record: recordVideo === true, reportsDir: REPORTS_DIR });
       } catch (err) {
         owned.cancelReservation();
         const message = err instanceof Error ? err.message : String(err);
@@ -434,7 +436,7 @@ export function buildMcpServer(): McpServer {
         .map(([key, value]) => `${key} ${typeof value === "object" ? `${value.width}x${value.height}` : value}`)
         .join(", ");
       return {
-        content: [{ type: "text", text: `Session ${record.id} started for target "${target}"${applied ? ` (${applied})` : ""}` }],
+        content: [{ type: "text", text: `Session ${record.id} started for target "${target}"${applied ? ` (${applied})` : ""}${recordVideo ? ", recording" : ""}` }],
       };
     }
   );
@@ -444,7 +446,7 @@ export function buildMcpServer(): McpServer {
     {
       title: "ui_end_session",
       description:
-        "Close the session and write its JSON and HTML report; returns their paths.",
+        "Close the session and write its JSON and HTML report; returns their paths (and the video path if recorded).",
       inputSchema: { ...sessionIdShape },
     },
     async ({ session_id }) => {
@@ -467,7 +469,7 @@ export function buildMcpServer(): McpServer {
           content: [
             {
               type: "text",
-              text: `Session ${id} ended (${record.status}). Reports: ${jsonPath}, ${htmlPath}`,
+              text: `Session ${id} ended (${record.status}). Reports: ${jsonPath}, ${htmlPath}${record.videoPath ? `. Video: ${record.videoPath}` : ""}`,
             },
           ],
         };
@@ -478,6 +480,30 @@ export function buildMcpServer(): McpServer {
           content: [{ type: "text", text: `Session ${id} ended (${record.status}) but report generation failed: ${message}` }],
         };
       }
+    }
+  );
+
+  server.registerTool(
+    "ui_compare_gif",
+    {
+      title: "ui_compare_gif",
+      description:
+        "One GIF of two recorded sessions side by side, before left, after right. `before`/`after`: session ids (record: true) or video paths under reports/.",
+      inputSchema: {
+        before: z.string(),
+        after: z.string(),
+        label: z.string().max(80).optional().describe("Text on both panels"),
+        maxSeconds: z.number().int().min(1).max(60).default(15),
+        width: z.number().int().min(200).max(1600).default(800).describe("Pixels"),
+      },
+    },
+    async ({ before, after, label, maxSeconds, width }) => {
+      const result = await compareGif({ before, after, label, maxSeconds, width }, REPORTS_DIR);
+      if (!result.ok) return { isError: true, content: [{ type: "text", text: `Could not make the GIF: ${result.error}` }] };
+      const kb = Math.round(result.bytes / 1024);
+      return {
+        content: [{ type: "text", text: `GIF written: ${result.path} (${kb} KB)${result.warning ? `. Warning: ${result.warning}` : ""}` }],
+      };
     }
   );
 

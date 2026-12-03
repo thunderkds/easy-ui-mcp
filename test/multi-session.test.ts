@@ -392,12 +392,15 @@ describe("one connection, several sessions", () => {
     assert.ok(reportFor(tablet)!.json.actions.every((x: any) => x.action !== "ui_set_viewport"));
   });
 
-  test("every tool advertises an optional session_id, apart from ui_start_session (AC2)", async () => {
+  // T047: ui_compare_gif reads two saved videos and acts on no live session; the ids it takes are data.
+  const SESSIONLESS_TOOL = "ui_compare_gif";
+
+  test("every tool advertises an optional session_id, apart from ui_start_session and the sessionless ui_compare_gif (AC2)", async () => {
     const conn = await connect();
     const { tools } = await conn.client.listTools();
     assert.ok(tools.length >= 15);
     for (const tool of tools) {
-      if (tool.name === "ui_start_session") continue;
+      if (tool.name === "ui_start_session" || tool.name === SESSIONLESS_TOOL) continue;
       const props = (tool.inputSchema.properties ?? {}) as Record<string, any>;
       assert.equal(props.session_id?.type, "string", `${tool.name} has no session_id string`);
       assert.equal((tool.inputSchema.required ?? []).includes("session_id"), false, `${tool.name} requires session_id`);
@@ -410,7 +413,7 @@ describe("one connection, several sessions", () => {
     const b = await conn.start("ambig-B");
     const { tools } = await conn.client.listTools();
     for (const tool of tools) {
-      if (tool.name === "ui_start_session") continue;
+      if (tool.name === "ui_start_session" || tool.name === SESSIONLESS_TOOL) continue;
       const r = await conn.call(tool.name, argsFor(tool as any));
       assert.equal(r.isError, true, `${tool.name} acted without a session_id`);
       assert.ok(r.text.includes(a) && r.text.includes(b), `${tool.name}: error does not list both ids: ${r.text}`);

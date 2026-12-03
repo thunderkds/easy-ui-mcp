@@ -404,7 +404,7 @@
       </div>
       <ul class="strip strip--3" aria-label="Highlights">
         <li><span class="tile-t">A report for every session</span><span class="tile-b">A JSON file and a self-contained HTML report: screenshots, step labels, pass or fail, and the action log. Nothing to set up.</span></li>
-        <li><span class="tile-t">26 tools over MCP</span><span class="tile-b">HTTP/SSE on localhost:8765, built for testing: sessions, labelled steps, and separate tools to assert, check and wait. Playwright Chromium inside Docker.</span></li>
+        <li><span class="tile-t">27 tools over MCP</span><span class="tile-b">HTTP/SSE on localhost:8765, built for testing: sessions, labelled steps, and separate tools to assert, check and wait. Playwright Chromium inside Docker.</span></li>
         <li><span class="tile-t">Local, no LLM inside</span><span class="tile-b">One <code>docker compose up</code>. No cloud account, no API key, no model calls in the container. The agent reasons; the server runs and records.</span></li>
       </ul>
     </section>
@@ -451,7 +451,7 @@
       <details class="more">
         <summary>More detail</summary>
         <div class="more-body">
-          <p>It exposes 26 tools built on Playwright over HTTP/SSE. Claude Code decides what to click; the server only performs each action, logs it, and writes the report when the session ends. No test scripts to write, and no LLM runs inside the container.</p>
+          <p>It exposes 27 tools built on Playwright over HTTP/SSE. Claude Code decides what to click; the server only performs each action, logs it, and writes the report when the session ends. No test scripts to write, and no LLM runs inside the container.</p>
           <p>The reports directory is volume-mounted, so the JSON and HTML land in <code>./reports/</code> on your machine. A thin REST wrapper (<code>POST /api/run-test</code>) covers callers that cannot speak MCP.</p>
         </div>
       </details>
@@ -667,9 +667,9 @@ ui_end_session    session_id: &lt;id-B&gt;</code></pre>
 
     <section id="tools">
       <h2>Tools</h2>
-      <p>All 26 tools, grouped by the job they do. A session is bracketed by <code>ui_start_session</code> and <code>ui_end_session</code>; the actions in between are logged into the report.</p>
+      <p>All 27 tools, grouped by the job they do. A session is bracketed by <code>ui_start_session</code> and <code>ui_end_session</code>; the actions in between are logged into the report.</p>
       <div class="tools-map">
-        <div class="tgroup"><p class="tgroup__label"><span>Session</span><span class="tgroup__n">3</span></p><ul class="chips"><li><code>ui_start_session</code></li><li><code>ui_step</code></li><li><code>ui_end_session</code></li></ul></div>
+        <div class="tgroup"><p class="tgroup__label"><span>Session</span><span class="tgroup__n">4</span></p><ul class="chips"><li><code>ui_start_session</code></li><li><code>ui_step</code></li><li><code>ui_end_session</code></li><li><code>ui_compare_gif</code></li></ul></div>
         <div class="tgroup"><p class="tgroup__label"><span>Navigate</span><span class="tgroup__n">3</span></p><ul class="chips"><li><code>ui_navigate</code></li><li><code>ui_navigate_history</code></li><li><code>ui_scroll</code></li></ul></div>
         <div class="tgroup"><p class="tgroup__label"><span>Read the page</span><span class="tgroup__n">3</span></p><ul class="chips"><li><code>ui_get_page_state</code></li><li><code>ui_get_text</code></li><li><code>ui_take_screenshot</code></li></ul></div>
         <div class="tgroup tgroup--wide"><p class="tgroup__label"><span>Act</span><span class="tgroup__n">8</span></p><ul class="chips"><li><code>ui_click</code></li><li><code>ui_fill</code></li><li><code>ui_type</code></li><li><code>ui_select_option</code></li><li><code>ui_press_key</code></li><li><code>ui_hover</code></li><li><code>ui_set_checked</code></li><li><code>ui_drag</code></li></ul></div>
@@ -685,8 +685,9 @@ ui_end_session    session_id: &lt;id-B&gt;</code></pre>
             <table class="names">
               <thead><tr><th scope="col">tool</th><th scope="col">purpose</th></tr></thead>
               <tbody>
-                <tr><td><code>ui_start_session</code></td><td>Open a fresh browser context and start logging into a report. Optional device, viewport, color scheme, locale and timezone.</td></tr>
-                <tr><td><code>ui_end_session</code></td><td>Write the JSON and HTML report and return their paths.</td></tr>
+                <tr><td><code>ui_start_session</code></td><td>Open a fresh browser context and start logging into a report. Optional device, viewport, color scheme, locale and timezone, and <code>record</code> to save a video of the session.</td></tr>
+                <tr><td><code>ui_end_session</code></td><td>Write the JSON and HTML report and return their paths, and the video path if the session was recorded.</td></tr>
+                <tr><td><code>ui_compare_gif</code></td><td>Make one GIF with two recorded sessions side by side, before on the left and after on the right. Takes session ids or video paths under <code>reports/</code>; warns when the GIF is over 10 MB.</td></tr>
                 <tr><td><code>ui_step</code></td><td>Label what you are about to do; following actions are grouped under it in the report.</td></tr>
                 <tr><td><code>ui_navigate</code></td><td>Navigate the browser to a URL.</td></tr>
                 <tr><td><code>ui_get_page_state</code></td><td>Return URL, title, up to 200 visible interactive elements (custom widgets included) as one short line each with an <code>@eN</code> ref and their state, the open dialogs, the focused element, and visible alert messages. <code>viewport: true</code> keeps only elements on screen and <code>within</code> only those inside one element; a note says how many were left out. <code>format: "full"</code> returns JSON with selectors instead.</td></tr>
@@ -907,7 +908,7 @@ ui_drag           from: "[data-testid=\"card-1\"]"  to: "[data-testid=\"column-d
       <h2>Measured</h2>
       <p>Numbers recorded while building this, and limits read from the code.</p>
       <ul class="strip strip--4">
-        <li><span class="tile-n tile-n--key">26</span><span class="tile-b">tools registered in <code>src/server.ts</code></span></li>
+        <li><span class="tile-n tile-n--key">27</span><span class="tile-b">tools registered in <code>src/server.ts</code></span></li>
         <li><span class="tile-n">303</span><span class="tile-b">tests, 303 passing in the last full run (T035)</span></li>
         <li><span class="tile-n">200</span><span class="tile-b">elements at most in one page state</span></li>
         <li><span class="tile-n">3</span><span class="tile-b">sessions at most per connection</span></li>

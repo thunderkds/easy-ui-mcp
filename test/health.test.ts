@@ -6,8 +6,9 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
 const PORT = 8765;
 const BASE_URL = `http://localhost:${PORT}`;
-/** About 5,000 tokens; the tools array was 27,207 characters before T041. */
-const TOOLS_LIST_BUDGET_CHARS = 20_000;
+/** About 5,000 tokens; the tools array was 27,207 characters before T041. Raised 20,000 -> 20,500 on
+ * purpose in T047 (ui_compare_gif and `record` on ui_start_session; 20,165 measured, descriptions already trimmed). */
+const TOOLS_LIST_BUDGET_CHARS = 20_500;
 
 let server: ChildProcessWithoutNullStreams;
 
@@ -100,7 +101,7 @@ test("MCP initialize handshake succeeds and advertises ui_navigate", async () =>
   const data = text.split("\n").find((line) => line.startsWith("data: "));
   assert.ok(data, "expected an SSE data frame");
   const { tools } = JSON.parse(data.slice("data: ".length)).result as { tools: unknown[] };
-  assert.equal(tools.length, 26);
+  assert.equal(tools.length, 27);
   const size = JSON.stringify(tools).length;
   assert.ok(size <= TOOLS_LIST_BUDGET_CHARS, `tools array is ${size} characters; the budget is ${TOOLS_LIST_BUDGET_CHARS}`);
 });

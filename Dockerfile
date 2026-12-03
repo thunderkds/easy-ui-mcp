@@ -10,6 +10,11 @@ FROM mcr.microsoft.com/playwright:v1.61.1-jammy
 RUN apt-get update && apt-get install -y --no-install-recommends android-tools-adb \
     && rm -rf /var/lib/apt/lists/*
 
+# ffmpeg builds the before/after GIF (ui_compare_gif, T047). It ships in the Playwright base
+# image today; its own apt line keeps the dependency explicit if a base image bump drops it.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 COPY package.json package-lock.json* ./

@@ -7,10 +7,11 @@
 // of the MCP transport session. One MCP connection may hold several (T029); which
 // connection owns which id is tracked in connection-sessions.ts, not here.
 
-import { chromium, devices, type Browser, type BrowserContext, type Dialog, type Page } from "playwright";
+import { chromium, devices, type Browser, type BrowserContext, type Dialog, type Page, type Video } from "playwright";
 import { randomUUID } from "node:crypto";
 import { truncate } from "../reports/index.js";
-import { mkdir, stat, rm } from "node:fs/promises";
+import { clipPathForSession } from "../video/compare.js";
+import { mkdir, stat, rm, rename, readdir } from "node:fs/promises";
 import path from "node:path";
 
 export interface LoggedAction {
@@ -59,6 +60,8 @@ export const MAX_NOTICES_PER_RESPONSE = 10;
 
 /** Downloads are saved to `<reports dir>/downloads/<session id>/`. */
 const DEFAULT_REPORTS_DIR = path.join(process.cwd(), "reports");
+/** Playwright's own default context size; a recording needs an explicit size. */
+const DEFAULT_VIEWPORT = { width: 1280, height: 720 };
 
 /**
  * True when an outcome should fail the session. A soft outcome never does;
@@ -142,9 +145,13 @@ export interface SessionRecord {
   issuesTruncated?: boolean;
   /** Context settings the session started with; absent when none were given. */
   settings?: SessionSettings;
+  /** Set once the session ends, when it was started with `record: true` and the clip is non-empty (T047). */
+  videoPath?: string;
 }
 
 interface Session extends SessionRecord {
+  /** The first tab's recording; only with `record: true`. Other tabs' clips are not kept as the session video. */
+  video?: Video;
   browser: Browser;
   context: BrowserContext;
   /** The current tab: the page every tool acts on (T033). */
@@ -205,23 +212,29 @@ export async function startSession(
   target: string,
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
   onIdle?: IdleCallback,
-  options: { holdDialogs?: boolean; settings?: SessionSettings; reportsDir?: string; limits?: Partial<SessionLimits> } = {}
+  options: { holdDialogs?: boolean; settings?: SessionSettings; reportsDir?: string; limits?: Partial<SessionLimits>; record?: boolean } = {}
 ): Promise<SessionRecord> {
   const { settings } = options;
   const resolved = resolveContextOptions(settings);
   if (!resolved.ok) throw new Error(resolved.error);
+  const id = randomUUID();
+  const reportsDir = options.reportsDir ?? DEFAULT_REPORTS_DIR;
+  const videoDir = path.join(reportsDir, "videos", id);
   const browser = await chromium.launch({ headless: true });
   let context: BrowserContext;
   let page: Page;
   try {
-    context = await browser.newContext(resolved.options);
+    context = await browser.newContext({
+      ...resolved.options,
+      ...(options.record && { recordVideo: { dir: videoDir, size: resolved.options?.viewport ?? DEFAULT_VIEWPORT } }),
+    });
     page = await context.newPage();
   } catch (err) {
     // e.g. an invalid locale or timezone id: do not leak the browser process.
     await browser.close().catch(() => undefined);
+    await rm(videoDir, { recursive: true, force: true });
     throw err;
   }
-  const id = randomUUID();
 
   const session: Session = {
     id,
@@ -231,6 +244,7 @@ export async function startSession(
     actions: [],
     issues: [],
     ...(settings && Object.keys(settings).length > 0 && { settings: { ...settings } }),
+    ...(options.record && page.video() && { video: page.video()! }),
     browser,
     context,
     page,
@@ -238,7 +252,7 @@ export async function startSession(
     onIdle,
     inFlight: 0,
     tabs: [page],
-    reportsDir: options.reportsDir ?? DEFAULT_REPORTS_DIR,
+    reportsDir,
     notices: [],
     warnings: [],
     logCursor: { issues: 0, warnings: 0 },
@@ -905,7 +919,27 @@ async function closeIdleSession(id: string): Promise<void> {
 
 async function closeBrowser(session: Session): Promise<void> {
   await session.context.close().catch(() => undefined);
+  await saveVideo(session);
   await session.browser.close().catch(() => undefined);
+}
+
+/**
+ * After the context is closed Playwright has finished the clip. Keep the first tab's clip as
+ * `videos/<id>/<id>.webm` (the name `ui_compare_gif` looks up) and drop the other tabs' clips.
+ */
+async function saveVideo(session: Session): Promise<void> {
+  if (!session.video) return;
+  try {
+    const clip = clipPathForSession(session.reportsDir, session.id);
+    const written = await session.video.path();
+    if (written !== clip) await rename(written, clip);
+    if ((await stat(clip)).size > 0) session.videoPath = clip;
+    for (const name of await readdir(path.dirname(clip))) {
+      if (path.join(path.dirname(clip), name) !== clip) await rm(path.join(path.dirname(clip), name), { force: true });
+    }
+  } catch {
+    // No clip (the page never rendered a frame): the session has no video, which is not an error.
+  }
 }
 
 /** Returns the live Playwright page for a session, or undefined if unknown/ended. */
@@ -962,13 +996,13 @@ export async function endSession(id: string): Promise<SessionRecord | undefined>
   if (session.status === "running") session.status = "passed";
   session.endedAt = new Date().toISOString();
   await Promise.all(session.tabs.map((tab) => releaseDialog(tab)));
-  await session.context.close().catch(() => undefined);
-  await session.browser.close().catch(() => undefined);
+  await closeBrowser(session);
   return toRecord(session);
 }
 
 function toRecord(session: Session): SessionRecord {
   const {
+    video: _v,
     browser: _b,
     context: _c,
     page: _p,
